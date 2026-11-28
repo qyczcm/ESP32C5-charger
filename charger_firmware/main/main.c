@@ -9,6 +9,10 @@
 #include "esp_netif.h"
 #include "nvs_flash.h"
 #include "esp_crt_bundle.h"
+#include "esp_adc/adc_oneshot.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+#include "driver/gpio.h"
 #include "mqtt_client.h"
 #include "protocol_examples_common.h"
 #include "sdkconfig.h"
@@ -17,13 +21,51 @@ static const char *TAG = "charger_demo";
 static esp_mqtt_client_handle_t mqtt;
 static EventGroupHandle_t state;
 #define MQTT_READY BIT0
+static const adc_channel_t channels[] = {ADC_CHANNEL_0, ADC_CHANNEL_2, ADC_CHANNEL_5, ADC_CHANNEL_4};
+static const gpio_num_t charge_pins[] = {GPIO_NUM_0, GPIO_NUM_2, GPIO_NUM_8, GPIO_NUM_7};
+static adc_oneshot_unit_handle_t adc;
+static adc_cali_handle_t calibration[4];
+
+static void sensors_init(void)
+{
+    adc_oneshot_unit_init_cfg_t unit = {.unit_id = ADC_UNIT_1};
+    ESP_ERROR_CHECK(adc_oneshot_new_unit(&unit, &adc));
+    adc_oneshot_chan_cfg_t channel_cfg = {.atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT};
+    for (int i = 0; i < 4; i++) {
+        ESP_ERROR_CHECK(adc_oneshot_config_channel(adc, channels[i], &channel_cfg));
+        adc_cali_curve_fitting_config_t cal = {.unit_id = ADC_UNIT_1, .chan = channels[i], .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT};
+        esp_err_t err = adc_cali_create_scheme_curve_fitting(&cal, &calibration[i]);
+        if (err != ESP_OK) ESP_LOGW(TAG, "ADC calibration unavailable for slot %d: %s", i + 1, esp_err_to_name(err));
+    }
+    gpio_config_t inputs = {.pin_bit_mask = (1ULL << 0) | (1ULL << 2) | (1ULL << 8) | (1ULL << 7), .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE, .pull_down_en = GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE};
+    ESP_ERROR_CHECK(gpio_config(&inputs));
+}
+
+static bool battery_mv(int slot, int *out)
+{
+    if (!calibration[slot]) return false;
+    int sum = 0;
+    for (int i = 0; i < 32; i++) {
+        int raw;
+        if (adc_oneshot_read(adc, channels[slot], &raw) != ESP_OK) return false;
+        sum += raw;
+    }
+    int mv;
+    if (adc_cali_chan_raw_to_voltage(calibration[slot], channels[slot], (sum + 16) / 32, &mv) != ESP_OK) return false;
+    if (mv < 0 || mv > 2250) {
+        ESP_LOGW(TAG, "Slot %d ADC out of expected range (%d mV); reporting null", slot + 1, mv);
+        return false;
+    }
+    *out = mv * 2;
+    return true;
+}
 
 static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     esp_mqtt_event_handle_t event = data;
     if (id == MQTT_EVENT_CONNECTED) {
         xEventGroupSetBits(state, MQTT_READY);
-        ESP_LOGI(TAG, "MQTT connected; publishing simulated data to %s", CONFIG_CHARGER_MQTT_TOPIC);
+        ESP_LOGI(TAG, "MQTT connected; publishing measurements to %s", CONFIG_CHARGER_MQTT_TOPIC);
     } else if (id == MQTT_EVENT_DISCONNECTED) {
         xEventGroupClearBits(state, MQTT_READY);
         ESP_LOGW(TAG, "MQTT disconnected; reconnecting");
@@ -44,6 +86,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     state = xEventGroupCreate();
     if (!state) { ESP_LOGE(TAG, "Cannot allocate event group"); return; }
+    sensors_init();
     ESP_LOGI(TAG, "Connecting to Wi-Fi");
     ESP_ERROR_CHECK(example_connect());
     const esp_mqtt_client_config_t cfg = {
@@ -59,10 +102,17 @@ void app_main(void)
     uint32_t seq = 0;
     for (;;) {
         if (xEventGroupGetBits(state) & MQTT_READY) {
-            char payload[256];
-            snprintf(payload, sizeof(payload), "{\"simulated\":true,\"sequence\":%" PRIu32 ",\"batteries\":[{\"slot\":1,\"voltage\":3.78,\"charging\":true},{\"slot\":2,\"voltage\":4.05,\"charging\":true},{\"slot\":3,\"voltage\":4.18,\"charging\":false},{\"slot\":4,\"voltage\":3.65,\"charging\":false}]}", seq++);
+            char payload[400], entries[4][80];
+            for (int i = 0; i < 4; i++) {
+                int mv;
+                char voltage[24];
+                if (battery_mv(i, &mv)) snprintf(voltage, sizeof(voltage), "%d.%03d", mv / 1000, mv % 1000);
+                else strcpy(voltage, "null");
+                snprintf(entries[i], sizeof(entries[i]), "{\"slot\":%d,\"voltage\":%s,\"charging\":%s}", i + 1, voltage, gpio_get_level(charge_pins[i]) == 0 ? "true" : "false");
+            }
+            snprintf(payload, sizeof(payload), "{\"simulated\":false,\"sequence\":%" PRIu32 ",\"batteries\":[%s,%s,%s,%s]}", seq++, entries[0], entries[1], entries[2], entries[3]);
             int msg_id = esp_mqtt_client_publish(mqtt, CONFIG_CHARGER_MQTT_TOPIC, payload, 0, 0, 0);
-            if (msg_id < 0) ESP_LOGW(TAG, "Publish failed"); else ESP_LOGI(TAG, "Simulated data sent (sequence %" PRIu32 ")", seq - 1);
+            if (msg_id < 0) ESP_LOGW(TAG, "Publish failed"); else ESP_LOGI(TAG, "Measurements sent (sequence %" PRIu32 ")", seq - 1);
         }
         vTaskDelay(pdMS_TO_TICKS(CONFIG_CHARGER_INTERVAL_SECONDS * 1000));
     }
