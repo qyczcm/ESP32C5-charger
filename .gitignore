@@ -1,0 +1,15 @@
+.vscode/
+eim_config.toml
+**/.gradle/
+**/build/
+**/managed_components/
+**/sdkconfig
+**/sdkconfig.old
+**/local.properties
+**/dependencies.lock
+*.apk
+*.aab
+*.jks
+*.keystore
+*.pem
+*.key
