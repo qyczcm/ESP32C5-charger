@@ -1,49 +1,73 @@
 # ESP32-C5 四路充电监测
 
-当前源码版本：Android App **V1.1.0-dev**；ESP32-C5 固件 **V1.2.0-dev**。这是蓝牙配网开发前的测试基线；四路状态判断和电压精度仍待验证。
+使用 ESP32-C5 监测四路充电状态与电池电压，通过 MQTT 在安卓手机上查看；支持用手机蓝牙配置设备 Wi-Fi。当前测试版本：**ESP32-C5 固件 V1.3.1-dev**，**Android App V1.2.3-dev**。
 
-## 目前进度
+## 当前功能与状态
 
-- ESP32-C5 使用 ESP-IDF v6.1.1，向 `charger/test` 发送四路 ADC、CHRG 和推定状态；已验证 Wi-Fi、MQTT 通信。充满优先于电压空槽规则，状态仍需结合实物验证。
-- Android App 提供四槽首页、MQTT 自动连接和状态显示；此前自测版已验证 MQTT 通信，最新版界面尚需真机验证。页面打开时接收消息。
-- ADC 和 CHRG 已接入；电量百分比、可靠空槽识别、后台通知尚未实现。电压需逐路与万用表比对校准；`已充满` 和闪烁充电状态仅为推定。
-- 板卡已飞线修正分压：原理图为每路 100 kΩ / 100 kΩ 分压、100 nF 滤波。实板接线和电池充电参数仍需逐路验证。
+- 固件采集四路 ADC 和 CHRG 信号，识别空槽、快速充电中、涓流充电中、已充满和识别中，并向 MQTT 主题 `charger/test` 上报。App 首次设置 MQTT 后会保存设置，之后自动连接并订阅。
+- 用户已确认带配网码的上一版蓝牙配网成功。当前版本取消配网码，保留长按 BOOT 进入配网；**取消配网码后的完整配网流程尚待实测**。当前固件已烧录，重启后 Wi-Fi 和 MQTT 重新连接成功。
+- 电压空槽规则：1～3 槽严格大于 **4.160 V**，4 槽严格大于 **4.180 V**；CHRG 稳定高电平推定的“已充满”优先于空槽电压判断。第 4 槽新阈值附近的实物表现仍需观察。
+- 状态依据电压与指示信号推定，不是充电电流或电池电量的直接测量；异常断电或空槽也可能导致误判。各路电压需用万用表比对校准；电量百分比和后台通知尚未实现。
 
-| 电池槽 | CHRG GPIO | ADC_BAT GPIO | ADC1 通道 |
-| --- | --- | --- | --- |
-| 1 | 0 | 1 | 0 |
-| 2 | 2 | 3 | 2 |
-| 3 | 8 | 6 | 5 |
-| 4 | 7 | 5 | 4 |
+| 电池槽 | CHRG GPIO | ADC_BAT GPIO | ADC1 通道 | 空槽电压条件 |
+| --- | --- | --- | --- | --- |
+| 1 | 0 | 1 | 0 | > 4.160 V |
+| 2 | 2 | 3 | 2 | > 4.160 V |
+| 3 | 8 | 6 | 5 | > 4.160 V |
+| 4 | 7 | 5 | 4 | > 4.180 V |
 
-CHRG 使用输入上拉，低电平表示检测到充电信号。GPIO2 和 GPIO7 是启动配置引脚，需检查外部电路的上电电平。
+CHRG 配置为输入上拉，低电平表示检测到充电信号。电池电压通过实板修正后的 100 kΩ / 100 kΩ 分压接入 ADC；电池正极不可直接接 ESP32 ADC。GPIO2 和 GPIO7 是启动配置引脚，需检查外部电路的上电电平。
+
+## 版本与改进
+
+### ESP32-C5 固件
+
+| 版本 | 功能及相对上一版本的改进 | 验证情况 |
+| --- | --- | --- |
+| **V1.3.1-dev** | 第 4 槽空槽电压条件由 >4.160 V 改为 >4.180 V；1～3 槽及充满优先级不变。 | 编译、烧录、Wi-Fi/MQTT 重连通过；阈值附近需实测。 |
+| **V1.3.0-dev** | 在四路监测和 MQTT 基础上增加 BLE 配网、BOOT 长按触发、超时退出、旧 Wi-Fi 配置迁移和失败回退设计；开发过程中按需求移除配网码。 | 带配网码版本用户确认配网成功；取消配网码后烧录和联网通过，完整配网、失败回退与断电恢复尚待实测。 |
+| **V1.2.0-dev** | 增加四路空槽电压经验规则、CHRG 闪烁识别及已充满优先级；状态改变时立即上报。 | 编译烧录并收到 MQTT 数据；状态与实物对应关系仍需逐路验证。 |
+| **V1.1.0** | 接入四路真实 ADC 和 CHRG，支持校准、分压换算和异常采样处理。 | MQTT 收到真实采样；实板分压已飞线修正，仍需逐路校准。 |
+| **V1.0.0** | 连接 Wi-Fi 和 MQTT，定时上报四路模拟数据。 | 已烧录并通过 MQTT 收到模拟数据。 |
+
+### Android App
+
+| 版本 | 功能及相对上一版本的改进 | 验证情况 |
+| --- | --- | --- |
+| **V1.2.3-dev** | 去掉首页统一 4.160 V 空槽规则提示。 | 编译通过；新界面需手机确认。 |
+| **V1.2.2-dev** | 状态页、蓝牙配网页按系统栏及屏幕挖孔留出空间，适配 Android 15/16。 | 编译通过；不同手机显示效果需确认。 |
+| **V1.2.1-dev** | 移除蓝牙配网码输入，匹配无配网码固件。 | 编译通过；完整配网流程待实测。 |
+| **V1.2.0-dev** | 增加 BLE 设备扫描、配网码认证、Wi-Fi 扫描和配置；保留 MQTT 首页。 | 用户确认带配网码版本配网成功。 |
+| **V1.1.0-dev** | 改为四槽状态首页；首次输入后保存 MQTT 设置，打开自动连接；过期或断线显示状态未知。 | 编译通过，后续实机截图已显示四槽数据；各状态仍需逐路核实。 |
+| **V1.0.0** | 连接 MQTT、自动订阅主题、显示消息和发送测试消息，可选 TLS。 | 手机自发自收及与电脑互通已验证。 |
+
+更详细的开发过程、测试限制和后续修改记录见 [CHANGELOG.md](CHANGELOG.md) 与 [BLE_PROVISIONING_PLAN.md](BLE_PROVISIONING_PLAN.md)。
 
 ## 项目目录
 
-- `charger_firmware/`：ESP-IDF 固件源码及分区配置。
-- `mqtt_android/`：Android 测试 App 源码。
-- `CHANGELOG.md`：各版本变更与验证记录。后续每次发布请更新此文件，分别记录 App 和固件版本、变更、测试结果及未完成事项。
+- `charger_ble_firmware/`：当前 ESP-IDF 固件和 Wi-Fi 回退模块的电脑模拟测试。
+- `mqtt_android_ble/`：当前安卓 App 与所使用的 Espressif 配网库，库来源及许可见其 `provisioning/UPSTREAM.md` 和 `UPSTREAM_LICENSE`。
+- `charger_firmware/`、`mqtt_android/`：蓝牙配网前的历史源码基线。
+- `CHANGELOG.md`、`BLE_PROVISIONING_PLAN.md`：历史版本与测试记录。
 
-## ESP32-C5 构建
+## 构建与使用
 
-安装 ESP-IDF v6.1.1，在不含中文和空格的路径中复制 `charger_firmware`，激活 ESP-IDF PowerShell 后运行：
+固件使用 ESP-IDF 6.1.1。复制 `charger_ble_firmware` 到适合 ESP-IDF 的不含中文和空格路径，激活 ESP-IDF 环境后执行：
 
 ```powershell
 idf.py set-target esp32c5
 idf.py menuconfig
-idf.py -p COM4 flash monitor
+idf.py build
 ```
 
-在 `Example Connection Configuration` 中设置 Wi-Fi，在 `Charger MQTT settings` 中设置服务器 URI、用户名、密码和主题。串口号按实际修改。固件默认适配已检测到的 4 MB Flash，使用 2 MB factory 应用分区；烧录会覆盖现有应用和分区表。
+在 `Charger MQTT settings` 中配置 MQTT 地址、账号、密码和主题。首次没有 Wi-Fi 配置时设备会进入 BLE 配网；正常运行时长按 BOOT 约 5 秒进入配网，约 180 秒后超时退出。用 App 搜索设备并配置 Wi-Fi。旧版本编译时 Wi-Fi 的一次性迁移选项仅用于需要迁移旧设备的情况，需使用原设备的正确配置；普通新设备保持默认关闭。烧录前应备份并核对分区，避免擦除现有 NVS 数据。
 
-## Android 构建和使用
-
-使用 Android Studio 打开 `mqtt_android`，需要 Android SDK 36、JDK 21 和 Gradle 9.3.1；项目使用 Android Gradle Plugin 9.1.1 和 Eclipse Paho MQTT 1.2.5。运行 `gradle assembleDebug` 生成调试 APK。App 最低支持 Android 6.0（API 23）。
-
-在手机中输入服务器、端口和 MQTT 凭据，点击连接后自动订阅 `charger/test`。电脑可向同一主题发布消息，或通过 App 自测按钮验证发布和接收。
+用 Android Studio 打开 `mqtt_android_ble`，构建需要 Android SDK 36、JDK 21、Gradle 9.3.1 和 Android Gradle Plugin 9.1.1；运行 `gradle assembleDebug`。当前 App 最低支持 Android 8.0（API 26）。首页 MQTT 设置保存后会自动订阅 `charger/test`；接收以页面运行期间为准。
 
 ## 数据与安全
 
-固件发布 JSON，包含 `simulated: false`、递增的 `sequence` 和四个电池槽的 `voltage`（伏特或 `null`）、`charging` 字段。`null` 表示 ADC 校准不可用、采样失败或输入超出预计范围；当前无真实电池百分比，`charging: false` 不能视为已充满。
+MQTT JSON 包含 `simulated`、`sequence` 和四个槽的 `voltage`、`charging`、`empty_suspected` 与 `state`；采样不可用时电压为 `null`。充电状态是根据 CHRG 和电压推定，不能代替电池保护或实际测量。
 
-不要提交 `sdkconfig`、密码、私钥、构建目录或 APK。menuconfig 的 Wi-Fi 和 MQTT 凭据会保存在本机配置文件并编入固件；请使用单独的设备账号。当前测试配置的 MQTT 1883 未加密，正式使用前应启用服务器 TLS、认证和主题权限。
+当前 BLE 配网不使用配网码，不验证附近配网者的身份；配网开启期间，附近的人可能连接并配置设备，且不能防范中间人冒充。当前 MQTT 1883 使用明文、设备 NVS 默认未加密。正式使用前应启用 MQTT TLS、设置独立账号与主题权限，并更换已公开或暴露的凭据。
+
+不要提交 `sdkconfig`、Wi-Fi/MQTT 密码、私钥、签名密钥、设备闪存备份、构建目录或 APK。Wi-Fi 配置及回退备份保存在设备 NVS；MQTT 配置会编入本机构建的固件。

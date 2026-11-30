@@ -1,0 +1,28 @@
+menu "Charger MQTT settings"
+    config CHARGER_BROKER_URI
+        string "MQTT broker URI"
+        default "mqtt://wavemill.cn:1883"
+        help
+            Use mqtts://host:port when the broker supports TLS.
+    config CHARGER_MQTT_USERNAME
+        string "MQTT username"
+        default ""
+    config CHARGER_MQTT_PASSWORD
+        string "MQTT password"
+        default ""
+    config CHARGER_MQTT_TOPIC
+        string "Publish topic"
+        default "charger/test"
+    config CHARGER_INTERVAL_SECONDS
+        int "Publish interval (seconds)"
+        range 5 3600
+        default 10
+endmenu
+
+menu "Charger BLE provisioning"
+    config CHARGER_IMPORT_COMPILED_WIFI
+        bool "Import legacy compile-time Wi-Fi once"
+        default n
+        help
+            Enable only when migrating a device that previously used the example Wi-Fi settings.
+endmenu
